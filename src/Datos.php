@@ -144,6 +144,136 @@ final class Datos
         return ['ok' => true];
     }
 
+    /**
+     * Informe de existencias del sistema subido en la app: es la foto actual. Sin "aplicar" es la
+     * vista previa, que compara contra el vigente y no escribe nada. Con "aplicar" reemplaza el
+     * maestro, deja la carga en el Historial con su detalle y guarda el informe completo.
+     */
+    public static function cargarExistencias(array $b): array
+    {
+        $id = self::id($b['id'] ?? null);
+        $filas = $b['filas'] ?? null;
+        $meta = $b['meta'] ?? null;
+        if (strlen($id) > 50 || !is_array($filas) || !is_array($meta) || count($filas) > 70000) {
+            throw new DatoInvalido('invalid_argument');
+        }
+        foreach ($filas as $f) {
+            if (!is_array($f) || count($f) > 80) {
+                throw new DatoInvalido('invalid_argument');
+            }
+            foreach ($f as $v) {
+                if (($v !== null && !is_scalar($v)) || (is_string($v) && mb_strlen($v) > 500)) {
+                    throw new DatoInvalido('invalid_argument');
+                }
+            }
+        }
+        $archivo = self::texto($meta['archivo'] ?? '', 200, true);
+        $user = self::texto($meta['user'] ?? '', 80);
+        $r = Planilla::parsearExistencias($filas);
+        if ($r === null || !$r['items']) {
+            throw new DatoInvalido('sin_existencias');
+        }
+        $items = array_values($r['items']);
+        $duplicados = array_values(array_unique($r['duplicados']));
+        if (empty($b['aplicar'])) { // la fecha del informe recién hace falta al cargarlo
+            $c = self::compararExistencias(db(), $items);
+            return ['ok' => true, 'resumen' => $c['resumen'] + ['duplicados' => $duplicados], 'cambios' => $c['filas']];
+        }
+
+        $fechaDato = self::fecha($meta['fechaDato'] ?? '');
+        $impId = 'imp-app-' . $id;
+        return tx(function (PDO $pdo) use ($impId, $items, $duplicados, $fechaDato, $archivo, $user) {
+            $st = $pdo->prepare('SELECT datos FROM importaciones WHERE id = ?');
+            $st->execute([$impId]);
+            $previa = $st->fetchColumn();
+            if ($previa !== false) {
+                return ['ok' => true, 'yaCargado' => true, 'resumen' => json_decode($previa, true)]; // reintento
+            }
+            $c = self::compararExistencias($pdo, $items);
+            $hoy = ahora();
+            $huella = sha1(aJson($items));
+            $snap = 'app-' . substr(sha1($impId . $huella), 0, 16);
+
+            $pdo->exec('DELETE FROM articulos');
+            $alta = $pdo->prepare('INSERT INTO articulos (c, d, u, x, co, p, cl) VALUES (?, ?, ?, ?, ?, ?, ?)');
+            $copia = $pdo->prepare('INSERT INTO existencias_items (imp_id, c, d, u, x, co, p, cl) VALUES (?, ?, ?, ?, ?, ?, ?, ?)');
+            foreach ($items as $it) {
+                $alta->execute($it);
+                $copia->execute([$impId, ...$it]);
+            }
+            $cambio = $pdo->prepare('INSERT INTO importacion_cambios (imp_id, c, antes, despues) VALUES (?, ?, ?, ?)');
+            foreach ($c['filas'] as [$cod, , $antes, $despues]) {
+                $cambio->execute([$impId, $cod, $antes, $despues]);
+            }
+
+            $doc = [
+                'tipo' => 'existencias', 'creado' => $hoy, 'user' => $user, 'archivo' => $archivo, 'fechaDato' => $fechaDato,
+                'origen' => 'app', 'snap' => $snap, 'completo' => true, 'duplicados' => array_slice($duplicados, 0, 500),
+            ] + $c['resumen'];
+            $pdo->prepare('INSERT INTO importaciones (id, tipo, creado, datos) VALUES (?, ?, ?, ?)')
+                ->execute([$impId, 'existencias', $hoy, aJson($doc)]);
+            self::guardar('maestro', [
+                'snap' => $snap, 'huella' => $huella, 'total' => count($items), 'fechaDato' => $fechaDato, 'archivo' => $archivo,
+                'importacion' => $impId, 'actualizado' => $hoy, 'origen' => 'app', 'user' => $user,
+            ]);
+            self::tocar();
+            return ['ok' => true, 'resumen' => $doc];
+        });
+    }
+
+    /**
+     * Compara un informe contra el maestro vigente. Filas: [artículo, descripción, antes, después, costo]
+     * de lo que entra, cambia o sale. En la base inicial no se detallan los que entran.
+     */
+    private static function compararExistencias(PDO $pdo, array $items): array
+    {
+        $previo = [];
+        foreach ($pdo->query('SELECT c, d, x, co FROM articulos') as $f) {
+            $previo[$f['c']] = $f;
+        }
+        $base = !$previo;
+        $filas = [];
+        $vistos = [];
+        $nuevos = 0;
+        $cambios = 0;
+        $conStock = 0;
+        $valor = 0.0;
+        foreach ($items as [$c, $d, , $x, $co]) {
+            $vistos[$c] = true;
+            $conStock += $x > 0 ? 1 : 0;
+            $valor += max($x, 0) * (float) $co;
+            if (!isset($previo[$c])) {
+                $nuevos++;
+                if (!$base) {
+                    $filas[] = [$c, $d, null, $x, $co];
+                }
+            } elseif ((float) $previo[$c]['x'] !== $x) {
+                $cambios++;
+                $filas[] = [$c, $d, (float) $previo[$c]['x'], $x, $co];
+            }
+        }
+        $bajas = 0;
+        foreach (array_diff_key($previo, $vistos) as $p) {
+            $bajas++;
+            $filas[] = [$p['c'], $p['d'], (float) $p['x'], null, $p['co'] === null ? null : (float) $p['co']];
+        }
+        return [
+            'resumen' => [
+                'total' => count($items), 'conStock' => $conStock, 'valor' => round($valor),
+                'nuevos' => $nuevos, 'cambios' => $cambios, 'bajas' => $bajas, 'base' => $base,
+            ],
+            'filas' => $filas,
+        ];
+    }
+
+    /** Un informe de existencias completo, tal como se cargó: [c, d, u, x, co, p, cl]. */
+    public static function existenciasVersion(string $id): array
+    {
+        $st = db()->prepare('SELECT c, d, u, x, co, p, cl FROM existencias_items WHERE imp_id = ? ORDER BY rowid');
+        $st->execute([self::id($id)]);
+        return ['items' => $st->fetchAll(PDO::FETCH_NUM)];
+    }
+
     // ---------- Conteos ----------
 
     public static function linea(array $b): array

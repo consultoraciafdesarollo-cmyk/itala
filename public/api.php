@@ -72,6 +72,8 @@ try {
                 responder(Datos::delta((string) ($_GET['id'] ?? '')));
             case 'lectura':
                 responder(Datos::lectura((string) ($_GET['id'] ?? '')));
+            case 'existencias_version':
+                responder(Datos::existenciasVersion((string) ($_GET['id'] ?? '')));
         }
         fallar('accion_desconocida', 404);
     }
@@ -81,6 +83,7 @@ try {
     }
     $acciones = [
         'foto0' => [Datos::class, 'guardarFoto0'],
+        'existencias' => [Datos::class, 'cargarExistencias'],
         'linea' => [Datos::class, 'linea'],
         'linea_marca' => [Datos::class, 'lineaMarca'],
         'ajuste' => [Datos::class, 'ajuste'],

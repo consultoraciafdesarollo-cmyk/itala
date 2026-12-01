@@ -28,6 +28,17 @@ $pasos = [
         'CREATE TABLE IF NOT EXISTS lectura_cambios (imp_id TEXT NOT NULL, tipo TEXT NOT NULL, k TEXT, c TEXT, antes TEXT, despues TEXT)',
         'CREATE INDEX IF NOT EXISTS ix_lectura_cambios_imp ON lectura_cambios (imp_id)',
     ],
+    4 => [
+        // Cada informe de existencias completo, tal como se cargó. Arranca con el vigente.
+        'CREATE TABLE IF NOT EXISTS existencias_items (imp_id TEXT NOT NULL, c TEXT, d TEXT, u TEXT, x REAL, co REAL, p REAL, cl TEXT)',
+        'CREATE INDEX IF NOT EXISTS ix_existencias_items_imp ON existencias_items (imp_id)',
+        "INSERT INTO existencias_items (imp_id, c, d, u, x, co, p, cl)
+            SELECT m.imp, a.c, a.d, a.u, a.x, a.co, a.p, a.cl
+            FROM articulos a, (SELECT json_extract(valor, '$.importacion') AS imp FROM sync_estado WHERE clave = 'maestro') m
+            WHERE m.imp IS NOT NULL AND m.imp <> ''",
+        "UPDATE importaciones SET datos = json_set(datos, '$.completo', json('true'))
+            WHERE id = (SELECT json_extract(valor, '$.importacion') FROM sync_estado WHERE clave = 'maestro')",
+    ],
 ];
 
 $pdo = db();

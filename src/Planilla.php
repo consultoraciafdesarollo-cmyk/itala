@@ -6,7 +6,8 @@ declare(strict_types=1);
  *
  * Lectura: baja el .xlsx completo y copia a la base los conteos de todas las pestañas con
  * encabezados ID y Codigo, menos App Conteos (la escribe esta app; leerla contaría doble).
- * Una pestaña con encabezado Articulo, si existe, es el informe de existencias.
+ * Las existencias ya no se leen de acá: se suben en la app (Datos::cargarExistencias). Una
+ * pestaña con encabezado Articulo solo se informa, para avisar que no se usa.
  * No usar el endpoint gviz: infiere tipos por columna y pierde filas (0100B77288001, por ejemplo).
  *
  * Escritura: los conteos cargados en la app salen por la cola salida_planilla hacia el
@@ -72,7 +73,6 @@ final class Planilla
     {
         return tx(function (PDO $pdo) use ($hojas) {
             $hoy = ahora();
-            $existencias = self::aplicarExistencias($pdo, $hojas, $hoy);
             $previas = [];
             foreach ($pdo->query("SELECT l.k, l.sesion_id, l.datos, l.eliminada FROM lineas l JOIN sesiones s ON s.id = l.sesion_id WHERE s.origen = 'planilla'") as $f) {
                 $previas[$f['k']] = $f;
@@ -89,6 +89,7 @@ final class Planilla
             $vistas = [];
             $pestanas = [];
             $ignoradas = [];
+            $conExistencias = [];
             $rechazadas = [];
             $altaSesion = $pdo->prepare("INSERT OR IGNORE INTO sesiones (id, origen, creado, actualizado, user, responsable, archivo, guardado) VALUES (?, 'planilla', ?, ?, '', '', ?, ?)");
             $altaLinea = $pdo->prepare('INSERT INTO lineas (k, sesion_id, c, datos) VALUES (?, ?, ?, ?)');
@@ -102,7 +103,11 @@ final class Planilla
                 }
                 $r = self::parsearHoja($hoja['nombre'], $hoja['filas'], $apariciones);
                 if ($r === null) {
-                    if ($hoja['nombre'] !== ($existencias['nombre'] ?? null)) {
+                    // Un informe de existencias en la planilla no se lee: se avisa aparte.
+                    $ex = self::parsearExistencias($hoja['filas']);
+                    if ($ex !== null && $ex['items']) {
+                        $conExistencias[] = $hoja['nombre'];
+                    } else {
                         $ignoradas[] = $hoja['nombre'];
                     }
                     continue;
@@ -168,10 +173,9 @@ final class Planilla
 
             $estado = [
                 'ok' => true, 'error' => null, 'ultima' => $hoy, 'intento' => $hoy, 'pestanas' => $pestanas,
-                'ignoradas' => $ignoradas,
+                'ignoradas' => $ignoradas, 'existenciasEnPlanilla' => $conExistencias,
                 'lineas' => count($vistas), 'nuevas' => $nuevas, 'bajas' => $bajas, 'cambios' => $cambios,
                 'rechazadas' => array_slice($rechazadas, 0, 200), 'totalRechazadas' => count($rechazadas),
-                'existencias' => $existencias,
             ];
             Datos::guardar('planilla', $estado);
             if ($nuevas || $bajas || $cambios) {
@@ -194,77 +198,6 @@ final class Planilla
             }
             return $estado;
         });
-    }
-
-    /**
-     * Si una pestaña tiene encabezado Articulo, la toma como informe de existencias.
-     * Sin esa pestaña conserva el último maestro: un error en la planilla no borra nada.
-     */
-    private static function aplicarExistencias(PDO $pdo, array $hojas, string $hoy): ?array
-    {
-        foreach ($hojas as $hoja) {
-            $r = self::parsearExistencias($hoja['filas']);
-            if ($r === null || !$r['items']) {
-                continue;
-            }
-            $items = array_values($r['items']);
-            $resumen = ['nombre' => $hoja['nombre'], 'total' => count($items)];
-            $huella = sha1(aJson($items));
-            if ((Datos::leer('maestro')['huella'] ?? '') === $huella) {
-                return $resumen; // sin cambios: no reescribir miles de filas en cada lectura
-            }
-
-            $previo = [];
-            foreach ($pdo->query('SELECT c, x FROM articulos') as $f) {
-                $previo[$f['c']] = (float) $f['x'];
-            }
-            $base = !$previo;
-            $impId = 'imp-exist-' . bin2hex(random_bytes(6));
-            $cambio = $pdo->prepare('INSERT INTO importacion_cambios (imp_id, c, antes, despues) VALUES (?, ?, ?, ?)');
-            $nuevos = 0;
-            $cambios = 0;
-            $conStock = 0;
-            $valor = 0.0;
-            $pdo->exec('DELETE FROM articulos');
-            $alta = $pdo->prepare('INSERT INTO articulos (c, d, u, x, co, p, cl) VALUES (?, ?, ?, ?, ?, ?, ?)');
-            foreach ($items as $it) {
-                $alta->execute($it);
-                [$c, , , $x, $co] = $it;
-                $conStock += $x > 0 ? 1 : 0;
-                $valor += max($x, 0) * (float) $co;
-                if (!array_key_exists($c, $previo)) {
-                    $nuevos++;
-                    if (!$base) {
-                        $cambio->execute([$impId, $c, null, $x]);
-                    }
-                } elseif ($previo[$c] !== $x) {
-                    $cambios++;
-                    $cambio->execute([$impId, $c, $previo[$c], $x]);
-                }
-            }
-            $bajas = 0;
-            foreach (array_diff_key($previo, $r['items']) as $c => $x) {
-                $bajas++;
-                $cambio->execute([$impId, $c, $x, null]);
-            }
-
-            $snap = 'hoja-' . substr($huella, 0, 16);
-            $fechaDato = self::fechaDeNombre($hoja['nombre']) ?? $hoy;
-            $doc = [
-                'tipo' => 'existencias', 'creado' => $hoy, 'user' => '', 'archivo' => $hoja['nombre'], 'fechaDato' => $fechaDato,
-                'snap' => $snap, 'total' => count($items), 'conStock' => $conStock, 'valor' => round($valor),
-                'nuevos' => $nuevos, 'bajas' => $bajas, 'cambios' => $cambios, 'base' => $base, 'duplicados' => $r['duplicados'],
-            ];
-            $pdo->prepare('INSERT INTO importaciones (id, tipo, creado, datos) VALUES (?, ?, ?, ?)')
-                ->execute([$impId, 'existencias', $hoy, aJson($doc)]);
-            Datos::guardar('maestro', [
-                'snap' => $snap, 'huella' => $huella, 'total' => count($items), 'fechaDato' => $fechaDato,
-                'archivo' => $hoja['nombre'], 'importacion' => $impId, 'actualizado' => $hoy,
-            ]);
-            Datos::tocar();
-            return $resumen;
-        }
-        return null;
     }
 
     private static function lineasEnCierres(PDO $pdo): array
@@ -564,22 +497,6 @@ final class Planilla
     public static function esSi($v): bool
     {
         return (bool) preg_match('/^(s[ií]?|x|ok|true|verdadero|1)$/u', mb_strtolower(self::texto($v)));
-    }
-
-    /** Fecha del informe tomada del nombre de la pestaña: "Existencias 25-11-2026", "Exist 25.11". */
-    public static function fechaDeNombre(string $nombre): ?string
-    {
-        if (!preg_match('#(?<!\d)(\d{1,2})[-/.](\d{1,2})(?:[-/.](\d{2}|\d{4}))?(?!\d)#', $nombre, $m)) {
-            return null;
-        }
-        $anio = isset($m[3]) ? (int) $m[3] : (int) date('Y');
-        if ($anio < 100) {
-            $anio += 2000;
-        }
-        if (!checkdate((int) $m[2], (int) $m[1], $anio)) {
-            return null;
-        }
-        return sprintf('%04d-%02d-%02d 00:00:00', $anio, $m[2], $m[1]);
     }
 
     public static function fecha($v): string

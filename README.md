@@ -6,12 +6,12 @@ PHP 8.2 sin framework ni dependencias, con SQLite. Las pantallas son `public/ind
 
 ## Cómo funciona
 
-- **Conexión:** la app no importa nada. El servidor lee todas las pestañas de la planilla de Google cada minuto (`src/Planilla.php`).
+- **Conexión:** el servidor lee todas las pestañas de la planilla de Google cada minuto (`src/Planilla.php`).
 - **Conteos:** todas las pestañas con encabezados `ID` y `Codigo`.
-- **Existencias (opcional):** una pestaña con encabezado `Articulo`. Sin ella, la app muestra solo conteos y oculta valores, Cierres y Foto 0.
+- **Existencias del sistema:** se suben en la app, pestaña Existencias, con el listado que saca el sistema de ITALA (.xls, .xlsx o .csv con columnas `Articulo` y `Exist.`). El navegador lee el archivo, el servidor muestra qué cambia contra el informe vigente y recién al confirmar lo carga (`Datos::cargarExistencias`). El último informe es la foto actual; la Foto 0 no cambia. Cada informe queda completo en `existencias_items`. Desde el 01/12/2026 la planilla ya no se lee para existencias: una pestaña con `Articulo` solo genera un aviso. Sin existencias, la app muestra solo conteos y oculta valores, Cierres y Foto 0.
 - **Lo cargado en la app:** se guarda en la base y sale por una cola hacia la pestaña `App Conteos`, mediante un Apps Script (`apps-script/`). Si Google falla, la cola reintenta sola.
 - **A la planilla nunca van costos ni cierres.**
-- **Trazabilidad:** cada actualización del Historial es una ejecución y se exporta a Excel con su detalle. Las lecturas de la planilla con cambios guardan qué línea entró, cambió o salió, con el valor anterior y el nuevo (tabla `lectura_cambios`, desde el 26/11/2026). Cada conteo guarda su fila de la planilla.
+- **Trazabilidad:** cada actualización del Historial es una ejecución y se exporta a Excel con su detalle. Las lecturas de la planilla con cambios guardan qué línea entró, cambió o salió, con el valor anterior y el nuevo (tabla `lectura_cambios`, desde el 26/11/2026). Cada conteo guarda su fila de la planilla. Cada carga de existencias guarda quién la subió, sus cambios por artículo (`importacion_cambios`) y el informe completo (`existencias_items`).
 
 La app no tiene login: cualquiera con la URL ve los datos y carga conteos. Por eso el sitio no se indexa y la base se respalda todos los días.
 

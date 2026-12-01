@@ -52,6 +52,7 @@ section.view{display:flex;flex-direction:column;gap:18px}
 h2{font-family:var(--f-display);font-weight:700;font-size:20px;margin:0;letter-spacing:-.01em;text-wrap:balance}
 h3{font-family:var(--f-display);font-weight:600;font-size:14.5px;margin:0}
 .lead{color:var(--muted);margin:4px 0 0;max-width:72ch}
+main a{color:var(--brand2)}
 .label{font-family:var(--f-mono);font-size:10.5px;letter-spacing:.12em;text-transform:uppercase;color:var(--muted)}
 .panel{background:var(--surface);border:1px solid var(--line);border-radius:var(--r);padding:16px}
 .panel-head{display:flex;align-items:baseline;gap:12px;flex-wrap:wrap;margin-bottom:12px}
@@ -297,7 +298,7 @@ const S = {
   meta: null, maestro: new Map(), maestroSnap: null, planilla: null, cola: null,
   sesiones: [], ajustes: [], importaciones: [], foto0Meta: null, foto0: new Map(), foto0Snap: null, cons: null, filas: [], porCod: new Map(), equiv: new Map(),
   view: 'resumen', ui: { itFiltro: 'stock', itQ: '', itLim: 200, itSort: 'auto', ajSel: new Set(), ajQ: '', ajSoloDif: false, eqFiltro: 'todas', eqQ: '', hiFiltro: 'todos', hiLim: 80, hiSel: new Set(), hiQ: '', hiDesde: '', hiHasta: '', f0Filtro: 'aj', f0Q: '', f0Lim: 300 },
-  carga: { item: null, bar: '', cands: [], q: '' }, timer: null, error: ''
+  carga: { item: null, bar: '', cands: [], q: '' }, subida: null, timer: null, error: ''
 };
 const $ = (sel, el = document) => el.querySelector(sel);
 const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -309,6 +310,7 @@ const fSign = v => v == null ? '—' : (v > 0 ? '+' : '') + nf2.format(v);
 const pad = n => String(n).padStart(2, '0');
 const ahora = () => { const d = new Date(); return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`; };
 const fF = t => { if (!t) return '—'; const m = String(t).match(/^(\d{4})-(\d{2})-(\d{2})(?: (\d{2}):(\d{2}))?/); return m ? `${m[3]}/${m[2]}/${m[1].slice(2)}${m[4] ? ' ' + m[4] + ':' + m[5] : ''}` : t; };
+const fD = t => t ? fF(t).slice(0, 8) : '—'; // solo la fecha
 const nuevoId = p => `${p}-${ahora().replace(/\D/g, '')}-${Math.random().toString(36).slice(2, 7)}`;
 const difCls = v => v == null ? '' : v < 0 ? 'neg' : v > 0 ? 'pos' : 'zero';
 const horas = (a, b) => Math.abs(new Date(a.replace(' ', 'T')) - new Date(b.replace(' ', 'T'))) / 36e5;
@@ -349,6 +351,7 @@ function errMsg(e) {
   if (c === 'invalid_argument') return 'El servidor rechazó el dato porque no es válido.';
   if (c === 'importacion_incompleta') return 'La importación llegó incompleta y no se aplicó. Probá de nuevo.';
   if (c === 'demasiado_grande') return 'El envío es demasiado grande.';
+  if (c === 'sin_existencias') return 'El archivo no tiene las columnas Articulo y Exist. del informe de existencias.';
   return 'No se pudo guardar (' + (c || 'error') + '). Revisá la conexión y probá de nuevo.';
 }
 
@@ -420,10 +423,10 @@ async function refrescar() {
   }
 }
 const todoListo = () => S.listo;
-const VISTAS = [['resumen', 'Resumen'], ['items', 'Ítems'], ['cargar', 'Cargar conteo'], ['ajustes', 'Cierres y ajustes'], ['foto0', 'Foto 0'], ['equivalencias', 'Códigos impresos'], ['historial', 'Historial'], ['planilla', 'Planilla']];
+const VISTAS = [['resumen', 'Resumen'], ['items', 'Ítems'], ['cargar', 'Cargar conteo'], ['ajustes', 'Cierres y ajustes'], ['foto0', 'Foto 0'], ['existencias', 'Existencias'], ['equivalencias', 'Códigos impresos'], ['historial', 'Historial'], ['planilla', 'Planilla']];
 const SOLO_CON_EXISTENCIAS = new Set(['ajustes', 'foto0']);
 const vistasActivas = () => VISTAS.filter(v => !sinExistencias() || !SOLO_CON_EXISTENCIAS.has(v[0]));
-function vistaDeHash() { const h = location.hash.slice(1); if (h === 'importar') return 'planilla'; return VISTAS.some(v => v[0] === h) ? h : 'resumen'; }
+function vistaDeHash() { const h = location.hash.slice(1); if (h === 'importar') return 'existencias'; return VISTAS.some(v => v[0] === h) ? h : 'resumen'; }
 
 // ================== Render general ==================
 function renderStatus() {
@@ -432,7 +435,7 @@ function renderStatus() {
   let extra = '';
   const pl = S.planilla;
   if (pl && pl.ultima) extra += `<span>Planilla leída <b>${esc(fF(pl.ultima))}</b>${pl.ok === false ? ' · <b>con error</b>' : ''}</span>`;
-  if (S.meta) extra += `<span>Existencias al <b>${esc(fF(S.meta.fechaDato))}</b></span>`;
+  if (S.meta) extra += `<span>Existencias al <b>${esc(fD(S.meta.fechaDato))}</b></span>`;
   extra += `<span>${sinExistencias() ? 'Artículos contados' : 'Artículos'} <b>${nf0.format(S.maestro.size)}</b></span>`;
   if (!S.canWrite) extra += `<span><b>Solo lectura</b></span>`;
   extra += `<button class="actualizar" id="hsync" ${S.sincronizando ? 'disabled' : ''}>${S.sincronizando ? 'Actualizando…' : 'Actualizar'}</button>`;
@@ -460,7 +463,7 @@ function render(force) {
   if (S.view === 'cargar' && lastView === 'cargar' && !force) { refreshCarga(); return; }
   const keepScroll = lastView === S.view ? window.scrollY : 0;
   lastView = S.view;
-  const fn = { resumen: vResumen, items: vItems, cargar: vCargar, ajustes: vAjustes, foto0: vFoto0, equivalencias: vEquiv, historial: vHistorial, planilla: vPlanilla }[S.view];
+  const fn = { resumen: vResumen, items: vItems, cargar: vCargar, ajustes: vAjustes, foto0: vFoto0, existencias: vExistencias, equivalencias: vEquiv, historial: vHistorial, planilla: vPlanilla }[S.view];
   main.innerHTML = '';
   const sec = document.createElement('section'); sec.className = 'view'; main.appendChild(sec);
   if (S.error.startsWith('db:')) sec.insertAdjacentHTML('beforeend', `<div class="notice bad">La conexión con la base falló (${esc(S.error.slice(3))}). La app sigue intentando; lo que ves puede estar desactualizado.</div>`);
@@ -515,7 +518,7 @@ const zona = u => { const t = String(u || '').toUpperCase().replace(/[\s.\-_/]/g
 function kpisConteos(m, pct) {
   const ls = S.sesiones.flatMap(s => s.lineas || []).filter(l => !l.x);
   return `<div><h2>Avance del relevamiento</h2><p class="lead">Conteos leídos de la planilla de Google y cargados en la app.</p></div>
-  <div class="notice info">La planilla no tiene existencias del sistema, así que no se calculan faltantes, sobrantes ni valores. <a href="#planilla">Cómo activarlos</a>.</div>
+  <div class="notice info">Todavía no hay existencias del sistema, así que no se calculan faltantes, sobrantes ni valores. <a href="#existencias">Subí el informe de existencias</a>.</div>
   <div class="grid kpis" style="grid-template-columns:repeat(auto-fit,minmax(240px,1fr))">
     <div class="kpi gold"><span class="label">Artículos contados</span><span class="v">${nf0.format(new Set(ls.map(l => l.c)).size)}</span><span class="s">${nf0.format(ls.length)} líneas de conteo</span></div>
     <div class="kpi"><span class="label">Unidades contadas</span><span class="v">${fN(ls.reduce((a, l) => a + l.q, 0))}</span><span class="s">suma de todas las líneas</span></div>
@@ -960,7 +963,7 @@ function vAjustes(sec) {
   const lotes = S.ajustes.slice().sort((a, b) => b.creado.localeCompare(a.creado));
   sec.innerHTML = `
   <div><h2>Cierres y ajustes</h2><p class="lead">Elegí los ítems ya contados en todas sus ubicaciones y cerralos. Cada cierre genera un lote con la diferencia por artículo contra la existencia del sistema, listo para cargar el ajuste. Lo que se cierra queda Relevado.</p></div>
-  <div class="notice info">La diferencia se calcula contra el informe de existencias del <b>${esc(fF(fs))}</b>. Para un corte limpio, actualizá la pestaña de existencias de la planilla el mismo día del conteo, antes de cerrar.</div>
+  <div class="notice info">La diferencia se calcula contra el informe de existencias del <b>${esc(fF(fs))}</b>. Para un corte limpio, subí el informe de existencias en <a href="#existencias">Existencias</a> el mismo día del conteo, antes de cerrar.</div>
   <div class="panel">
     <div class="panel-head"><h3>Ítems en curso (${curso.length})</h3></div>
     <div class="toolbar" style="margin-bottom:10px">
@@ -1099,10 +1102,10 @@ async function guardarFoto0() {
 }
 function vFoto0(sec) {
   const f0 = S.foto0Meta;
-  sec.innerHTML = `<div><h2>Foto 0 contra foto actual</h2><p class="lead">La foto 0 es el stock del sistema al empezar el relevamiento y queda congelada. La foto actual es el último informe importado. La diferencia entre las dos se explica con los ajustes del relevamiento y los movimientos normales del sistema (ventas, compras, devoluciones).</p></div>`;
+  sec.innerHTML = `<div><h2>Foto 0 contra foto actual</h2><p class="lead">La foto 0 es el stock del sistema al empezar el relevamiento y queda congelada. La foto actual es el último informe subido en <a href="#existencias">Existencias</a>. La diferencia entre las dos se explica con los ajustes del relevamiento y los movimientos normales del sistema (ventas, compras, devoluciones).</p></div>`;
   if (!f0) {
     sec.insertAdjacentHTML('beforeend', `<div class="panel" style="display:flex;flex-direction:column;gap:10px;align-items:flex-start"><h3>Todavía no hay foto 0</h3>
-      <p class="small" style="margin:0">Guardá como foto 0 las existencias cargadas ahora${S.meta ? ` (informe al <b>${esc(fF(S.meta.fechaDato))}</b>, ${nf0.format(S.maestro.size)} artículos)` : ''}. Hacelo una sola vez, al empezar el relevamiento. Las importaciones siguientes no la modifican.</p>
+      <p class="small" style="margin:0">Guardá como foto 0 las existencias cargadas ahora${S.meta ? ` (informe al <b>${esc(fF(S.meta.fechaDato))}</b>, ${nf0.format(S.maestro.size)} artículos)` : ''}. Hacelo una sola vez, al empezar el relevamiento. Los informes que subas después no la modifican.</p>
       <button class="btn primary" id="f0save" ${S.meta && S.maestro.size && S.canWrite ? '' : 'disabled'}>Guardar existencias actuales como foto 0</button></div>`);
     const b = $('#f0save', sec); b.onclick = () => confirmarBoton(b, 'Confirmar foto 0', guardarFoto0);
     return;
@@ -1143,6 +1146,143 @@ function vFoto0(sec) {
   $('#f0exp', sec).onclick = () => exportar('foto0_vs_actual_' + ahora().slice(0, 10) + '.xlsx', [['Artículo', 'Descripción', 'Foto 0', 'Relevado', 'Ajuste cargado', 'Ajuste sin cargar', 'Movimientos del sistema', 'Foto actual', 'Costo medio', 'Ajuste $', 'Movimientos $', 'Estado']].concat(lista.map(r => [r.c, r.d, r.x0, r.rel, r.carg, r.pend, r.mov, r.xa, r.co, Math.round((r.carg + r.pend) * r.co * 100) / 100, Math.round(r.mov * r.co * 100) / 100, r.f.estado || 'pendiente'])), 'Conciliación', { 'Foto 0 al': f0.fechaDato, 'Foto actual al': S.meta ? S.meta.fechaDato : '', 'Valor foto 0': Math.round(T.v0), 'Faltantes cargados': Math.round(T.falt), 'Sobrantes cargados': Math.round(T.sobr), 'Movimientos': Math.round(T.mov), 'Valor foto actual': Math.round(T.va), 'Ajustes sin cargar': Math.round(T.pendF + T.pendS), 'Valorizado a': 'costo medio actual' });
 }
 
+// ================== Vista: Existencias ==================
+// El informe de existencias del sistema se sube acá y pasa a ser la foto actual. El navegador lee
+// el archivo y el servidor lo interpreta con el mismo lector de siempre: primero muestra qué cambia
+// contra el vigente y recién al confirmar lo carga. Cada carga queda completa en el Historial.
+const MAX_SUBIDA = 7.5e6;
+const ENC_EXIST = [['Artículo', 'Descripción', 'Ubicación', 'Existencia', 'Costo medio', 'P.V.P.', 'Clase']];
+// Fecha del informe tomada del nombre del archivo: "Listado de existencias 26.11.26.xls" -> 2026-11-26.
+function fechaDeNombre(n) {
+  const m = String(n).match(/(?:^|\D)(\d{1,2})[-/.](\d{1,2})(?:[-/.](\d{4}|\d{2}))?(?!\d)/);
+  if (!m) return '';
+  let a = m[3] ? +m[3] : new Date().getFullYear(); if (a < 100) a += 2000;
+  const d = new Date(a, m[2] - 1, +m[1]);
+  return d.getMonth() === m[2] - 1 && d.getDate() === +m[1] ? `${a}-${pad(m[2])}-${pad(m[1])}` : '';
+}
+// Primera hoja con Articulo en la columna A y una columna de existencia. Se mandan las filas desde el
+// encabezado y solo las columnas que tienen título: el servidor ubica cada dato por su encabezado.
+function leerInforme(buf) {
+  const wb = XLSX.read(buf, { type: 'array', raw: true });
+  for (const hoja of wb.SheetNames) {
+    const filas = XLSX.utils.sheet_to_json(wb.Sheets[hoja], { header: 1, raw: true, defval: null, blankrows: false });
+    const i = filas.findIndex(f => /^art[ií]culo$/i.test(String(f[0] ?? '').trim()));
+    if (i < 0) continue;
+    const enc = filas[i].map(v => String(v ?? '').trim());
+    if (!enc.some(t => /^exist/i.test(t))) continue;
+    const cols = enc.map((t, j) => t ? j : -1).filter(j => j >= 0);
+    const out = filas.slice(i).map(f => {
+      const r = cols.map(j => { const v = f[j] ?? null; return typeof v === 'string' && v.length > 500 ? v.slice(0, 500) : v; });
+      while (r.length && r[r.length - 1] == null) r.pop();
+      return r;
+    });
+    return { hoja, filas: out };
+  }
+  return null;
+}
+const cuerpoSubida = (su, aplicar) => ({ id: su.id, filas: su.filas, meta: { archivo: su.archivo, fechaDato: su.fecha ? su.fecha + ' 00:00:00' : '', user: su.user.trim() }, aplicar });
+async function elegirInforme(file) {
+  if (!file) return;
+  let inf;
+  try { inf = leerInforme(await file.arrayBuffer()); } catch (e) { toast('No se pudo leer el archivo (' + (e.message || 'error') + ').', 5000); return; }
+  if (!inf) { toast('No encontré las columnas Articulo y Exist. en el archivo. Subí el listado de existencias que saca el sistema.', 6000); return; }
+  const su = { id: nuevoId('ex'), archivo: file.name.slice(0, 200), hoja: inf.hoja, filas: inf.filas, fecha: fechaDeNombre(file.name), user: S.uid, prev: null, revisando: true };
+  if (new Blob([JSON.stringify(cuerpoSubida(su, false))]).size > MAX_SUBIDA) { toast('El archivo es demasiado grande para subirlo.', 5000); return; }
+  S.subida = su; render(true);
+  try { su.prev = await conReintento(() => api('existencias', cuerpoSubida(su, false))); }
+  catch (e) { if (S.subida === su) S.subida = null; toast(errMsg(e), 6000); }
+  finally { su.revisando = false; if (S.view === 'existencias') render(true); }
+}
+async function cargarInforme() {
+  const su = S.subida; if (!su || !su.prev || !su.fecha) return;
+  const r = await conReintento(() => api('existencias', cuerpoSubida(su, true)));
+  if (su.user.trim()) { S.uid = su.user.trim(); LS.set('responsable', S.uid); }
+  S.subida = null;
+  await refrescar();
+  const d = r.resumen || {};
+  toast(r.yaCargado ? 'Ese informe ya estaba cargado.' : `Existencias al ${fD(d.fechaDato)} cargadas: ${nf0.format(d.cambios || 0)} cambian, ${nf0.format(d.nuevos || 0)} nuevos, ${nf0.format(d.bajas || 0)} salen.`, 5000);
+  render(true);
+}
+async function bajarInforme(imp, btn) {
+  btn.disabled = true;
+  try {
+    const { items } = await api('existencias_version', undefined, '&id=' + encodeURIComponent(imp.id));
+    await exportar(`existencias_${(imp.fechaDato || '').slice(0, 10)}_${imp.id.slice(-5)}.xlsx`, ENC_EXIST.concat(items), 'Existencias',
+      { 'Existencias al': (imp.fechaDato || '').slice(0, 10), 'Archivo': imp.archivo || '', 'Cargado el': imp.creado, 'Cargado por': imp.user || '', 'Origen': dePlanilla(imp.id) ? 'Pestaña de la planilla' : 'Subido en la app', 'Artículos': items.length, 'Id de la carga': imp.id });
+  } catch (e) { toast(errMsg(e), 5000); }
+  btn.disabled = false;
+}
+function previaInforme(su) {
+  const r = su.prev.resumen, vig = S.meta ? S.meta.fechaDato.slice(0, 10) : '';
+  const avisos = [];
+  if (r.base) avisos.push(['info', `Es la primera carga: entran los ${nf0.format(r.total)} artículos.`]);
+  if (su.fecha && vig && su.fecha < vig) avisos.push(['warn', `La fecha del informe (${fD(su.fecha)}) es anterior a la del vigente (${fD(vig)}). Si lo cargás, la foto actual vuelve atrás.`]);
+  if (su.fecha && su.fecha > ahora().slice(0, 10)) avisos.push(['warn', 'La fecha del informe es posterior a hoy.']);
+  const sinCargar = S.ajustes.filter(a => !a.anulado && !a.cargado).length;
+  if (sinCargar) avisos.push(['warn', `Hay ${pl(sinCargar, 'lote cerrado', 'lotes cerrados')} sin marcar como cargados en el sistema. Si este informe ya los incluye, marcalos en Cierres y ajustes; si no, el puente de la Foto 0 los toma como movimientos.`]);
+  if (r.duplicados.length) avisos.push(['info', `${pl(r.duplicados.length, 'artículo aparece', 'artículos aparecen')} en más de una fila (por ejemplo ${r.duplicados.slice(0, 5).join(', ')}): se suman sus existencias.`]);
+  const orden = su.prev.cambios.map(([c, d, a, b, co]) => ({ c, d, a, b, co: co || (S.maestro.get(c) || {}).co || 0, dif: (b || 0) - (a || 0) }))
+    .sort((x, y) => Math.abs(y.dif * y.co) - Math.abs(x.dif * x.co) || x.c.localeCompare(y.c, 'es', { numeric: true }));
+  const vis = orden.slice(0, 300);
+  const cant = v => v == null ? '<span class="muted">—</span>' : fN(v);
+  return `<div class="grid kpis">
+      <div class="kpi"><span class="label">Artículos</span><span class="v">${nf0.format(r.total)}</span><span class="s">${nf0.format(r.conStock)} con stock</span></div>
+      <div class="kpi"><span class="label">Valor a costo medio</span><span class="v">${f$(r.valor)}</span><span class="s">${S.meta ? 'vigente: ' + f$(valorMaestro()) : 'existencias positivas'}</span></div>
+      <div class="kpi gold"><span class="label">Cambian de existencia</span><span class="v">${nf0.format(r.cambios)}</span><span class="s">${vig ? 'contra el informe al ' + fD(vig) : 'no hay informe vigente'}</span></div>
+      <div class="kpi info"><span class="label">Nuevos · salen</span><span class="v">${nf0.format(r.nuevos)} · ${nf0.format(r.bajas)}</span><span class="s">artículos que entran y que ya no están</span></div>
+    </div>
+    ${avisos.map(([t, a]) => `<div class="notice ${t}">${esc(a)}</div>`).join('')}
+    ${r.base ? '' : `<div class="tbl-wrap prev-tabla"><table><thead><tr><th>Artículo</th><th>Descripción</th><th class="n">Antes</th><th class="n">Después</th><th class="n">Diferencia</th><th class="n">Diferencia $</th></tr></thead><tbody>
+    ${vis.map(o => `<tr><td class="cod">${esc(o.c)}</td><td>${esc(o.d)}</td><td class="n">${o.a == null ? '<span class="muted">no estaba</span>' : fN(o.a)}</td><td class="n">${o.b == null ? '<span class="muted">ya no está</span>' : cant(o.b)}</td><td class="n ${difCls(o.dif)}">${fSign(o.dif)}</td><td class="n ${difCls(o.dif)}">${f$(o.dif * o.co)}</td></tr>`).join('') || '<tr><td colspan="6" class="empty">Ningún artículo cambia de existencia</td></tr>'}
+    </tbody></table></div>
+    ${orden.length > vis.length ? `<p class="small muted" style="margin:0">Se muestran los ${nf0.format(vis.length)} cambios de mayor valor de ${nf0.format(orden.length)}. Después de cargarlo, el detalle completo queda en el Historial.</p>` : ''}`}
+    <div class="toolbar"><button class="btn primary" id="exok" ${su.fecha && S.canWrite ? '' : 'disabled'}>${su.fecha ? `Cargar como existencias al ${fD(su.fecha)}` : 'Poné la fecha del informe'}</button><span class="small muted">Pasa a ser la foto actual. El informe anterior queda guardado.</span></div>`;
+}
+// Las cargas que vinieron de la pestaña de la planilla (hasta el 01/12/2026); las demás se subieron en la app.
+const dePlanilla = id => String(id || '').startsWith('imp-exist-');
+const valorMaestro = () => { let v = 0; for (const m of S.maestro.values()) v += Math.max(m.x || 0, 0) * (m.co || 0); return v; };
+function vExistencias(sec) {
+  const m = S.meta, su = S.subida;
+  const imps = S.importaciones.filter(i => i.tipo === 'existencias').sort((a, b) => b.creado.localeCompare(a.creado));
+  const conStock = m ? [...S.maestro.values()].filter(a => a.x > 0).length : 0;
+  sec.innerHTML = `<div><h2>Existencias del sistema</h2><p class="lead">Subí el informe de existencias del sistema cada vez que lo saques, por ejemplo después de cargar los lotes de ajuste. El último informe es la foto actual: contra él se calculan las diferencias de los conteos y el puente desde la <a href="#foto0">Foto 0</a>, que no cambia.</p></div>
+  <div class="panel"><div class="panel-head"><h3>Informe vigente</h3><span class="sp small muted">es la foto actual</span></div>
+    ${m ? `<div class="grid kpis">
+      <div class="kpi info"><span class="label">Existencias al</span><span class="v">${esc(fD(m.fechaDato))}</span><span class="s">${esc(m.archivo || '')}</span></div>
+      <div class="kpi"><span class="label">Artículos</span><span class="v">${nf0.format(m.total || S.maestro.size)}</span><span class="s">${nf0.format(conStock)} con stock</span></div>
+      <div class="kpi"><span class="label">Valor a costo medio</span><span class="v">${f$(valorMaestro())}</span><span class="s">existencias positivas</span></div>
+      <div class="kpi"><span class="label">Cargado</span><span class="v" style="font-size:18px">${esc(fF(m.actualizado))}</span><span class="s">${dePlanilla(m.importacion) ? 'desde la pestaña de la planilla' : 'subido en la app' + (m.user ? ' por ' + esc(m.user) : '')}</span></div>
+    </div>` : '<p class="small" style="margin:0">Todavía no hay existencias del sistema. Con ellas se activan faltantes, sobrantes, Cierres y ajustes, y Foto 0.</p>'}</div>
+  <div class="panel" style="display:flex;flex-direction:column;gap:12px"><div class="panel-head" style="margin:0"><h3>Subir un informe nuevo</h3></div>
+    ${!su ? `<p class="small muted" style="margin:0">El listado de existencias que saca el sistema de ITALA (.xls, .xlsx o .csv), tal cual sale. Tiene que tener las columnas Articulo y Exist.; con Cost.medio y P.V.P. también se ven los valores. Antes de cargarlo ves qué cambia contra el vigente.</p>
+      <div><input type="file" class="vh" id="exfile" accept=".xls,.xlsx,.csv"><button class="btn primary" id="exelegir" ${S.canWrite ? '' : 'disabled'}>Elegir el archivo del informe</button></div>`
+    : `<div class="small">Archivo <b>${esc(su.archivo)}</b> · hoja ${esc(su.hoja)} · ${nf0.format(su.filas.length - 1)} filas</div>
+      <div class="toolbar" style="align-items:flex-end">
+        <div class="field"><label for="exfecha">Existencias al</label><input type="date" id="exfecha" value="${esc(su.fecha)}"></div>
+        <div class="field"><label for="exuser">Cargado por</label><input id="exuser" value="${esc(su.user)}" placeholder="Tu nombre" maxlength="80"></div>
+        <button class="btn" id="excancel">Cancelar</button>
+      </div>
+      ${su.revisando ? '<div class="empty">Comparando con el informe vigente…</div>' : su.prev ? previaInforme(su) : ''}`}
+  </div>
+  <div class="panel"><div class="panel-head"><h3>Informes cargados</h3><span class="sp small muted">el más nuevo primero · nada se borra</span></div>
+    <div class="tbl-wrap"><table><thead><tr><th>Existencias al</th><th>Archivo</th><th>Origen</th><th>Cargado</th><th>Por</th><th class="n">Artículos</th><th class="n">Valor</th><th>Contra el anterior</th><th></th></tr></thead><tbody>
+    ${imps.map(i => `<tr><td class="mono">${esc(fD(i.fechaDato))}${m && i.id === m.importacion ? ' <span class="pill p-rel">vigente</span>' : ''}</td><td class="small">${esc(i.archivo || '')}</td><td class="small">${dePlanilla(i.id) ? 'Planilla' : 'App'}</td><td class="mono">${esc(fF(i.creado))}</td><td class="small">${esc(i.user || '—')}</td><td class="n">${nf0.format(i.total || 0)}</td><td class="n">${f$(i.valor)}</td>
+      <td class="small">${i.base ? 'base inicial' : `${nf0.format(i.cambios || 0)} cambian · ${nf0.format(i.nuevos || 0)} nuevos · ${nf0.format(i.bajas || 0)} salen`}</td>
+      <td><div class="toolbar" style="flex-wrap:nowrap;gap:6px"><button class="btn sm" data-excam="${esc(i.id)}" ${i.base ? 'disabled' : ''} title="Ver qué cambió contra el informe anterior">Cambios</button><button class="btn sm" data-excomp="${esc(i.id)}" ${i.completo ? 'title="Bajar el informe completo, tal como se cargó"' : 'disabled title="Carga anterior a que se guardaran los informes completos"'}>Informe completo</button></div></td></tr>`).join('') || '<tr><td colspan="9" class="empty">Todavía no se cargó ningún informe</td></tr>'}
+    </tbody></table></div></div>`;
+  const elegir = $('#exelegir', sec), file = $('#exfile', sec);
+  if (elegir) { elegir.onclick = () => file.click(); file.onchange = () => elegirInforme(file.files[0]); }
+  if (su) {
+    $('#excancel', sec).onclick = () => { S.subida = null; render(true); };
+    $('#exfecha', sec).onchange = e => { su.fecha = e.target.value; render(true); };
+    $('#exuser', sec).oninput = e => { su.user = e.target.value; };
+    const ok = $('#exok', sec); if (ok) ok.onclick = () => confirmarBoton(ok, 'Confirmar: pasa a ser la foto actual', cargarInforme);
+  }
+  const porId = new Map(imps.map(i => [i.id, i]));
+  sec.querySelectorAll('[data-excam]').forEach(b => b.onclick = () => previsualizarEjecuciones(eventos().filter(e => e.id === 'imp:' + b.dataset.excam)));
+  sec.querySelectorAll('[data-excomp]').forEach(b => b.onclick = () => bajarInforme(porId.get(b.dataset.excomp), b));
+}
+
 // ================== Vista: Códigos impresos ==================
 function vEquiv(sec) {
   const lista = [...S.equiv.values()].map(e => {
@@ -1178,7 +1318,7 @@ const pl = (n, uno, varios) => `${nf0.format(n)} ${n === 1 ? uno : varios}`;
 function eventos() {
   const ev = [];
   for (const i of S.importaciones) {
-    if (i.tipo === 'existencias') ev.push({ id: 'imp:' + i.id, t: i.creado, tipo: 'imp', ico: 'EX', txt: `Actualizó existencias del sistema al ${fF(i.fechaDato)}`, det: `${i.archivo || ''} · ${nf0.format(i.total || 0)} artículos${i.base ? ' · base inicial' : ` · ${nf0.format(i.cambios || 0)} con cambios de existencia, ${nf0.format(i.nuevos || 0)} nuevos, ${nf0.format(i.bajas || 0)} dados de baja`}`, u: i.user, x: { k: 'exist', imp: i } });
+    if (i.tipo === 'existencias') ev.push({ id: 'imp:' + i.id, t: i.creado, tipo: 'imp', ico: 'EX', txt: `Actualizó existencias del sistema al ${fF(i.fechaDato)}`, det: `${dePlanilla(i.id) ? 'pestaña de la planilla' : 'subido en la app'} · ${i.archivo || ''} · ${nf0.format(i.total || 0)} artículos${i.base ? ' · base inicial' : ` · ${nf0.format(i.cambios || 0)} con cambios de existencia, ${nf0.format(i.nuevos || 0)} nuevos, ${nf0.format(i.bajas || 0)} dados de baja`}`, u: i.user, x: { k: 'exist', imp: i } });
     else ev.push({ id: 'imp:' + i.id, t: i.creado, tipo: 'imp', ico: 'RV', txt: `Leyó conteos de la planilla`, det: `${i.nuevas} líneas nuevas · ${i.cambios ? i.cambios + ' corregidas · ' : ''}${i.bajas || 0} quitadas · ${i.rechazadas} rechazadas`, u: i.user, x: { k: 'lectura', imp: i } });
   }
   for (const s of S.sesiones) {
@@ -1366,10 +1506,12 @@ function vHistorial(sec) {
 // ================== Vista: Planilla ==================
 function vPlanilla(sec) {
   const imps = S.importaciones.slice().sort((a, b) => b.creado.localeCompare(a.creado));
-  const ex = S.meta
-    ? `<p class="small" style="margin:0">Tomadas de la pestaña <b>${esc(S.meta.archivo || '')}</b> · ${nf0.format(S.meta.total || 0)} artículos · actualizadas el ${esc(fF(S.meta.fechaDato))}.</p><p class="small muted" style="margin:8px 0 0">Para actualizarlas, reemplazá el contenido de esa pestaña y poné la fecha del informe en su nombre, por ejemplo <b>Existencias 25-11-2026</b>. La app lo toma sola. Dejá una sola pestaña de existencias.</p>`
-    : `<p class="small" style="margin:0">La planilla todavía no tiene existencias. Con ellas se activan faltantes, sobrantes, Cierres y ajustes, y Foto 0.</p>
-      <p class="small muted" style="margin:8px 0 0">Para activarlas, agregá a la planilla una pestaña con las columnas <b>Articulo</b>, <b>Descripcion</b>, <b>Ubicacion</b> y <b>Exist.</b> Con <b>Cost.medio</b> y <b>P.V.P.</b> también ves valores en pesos, pero quedan visibles para quien tenga el link. Lo más seguro es subir el informe con Archivo → Importar → Insertar hojas nuevas. Si lo pegás, poné antes la columna Articulo en formato de texto: si no, Sheets convierte códigos como 3/07 en fechas. Poné la fecha del informe en el nombre de la pestaña, por ejemplo <b>Existencias 25-11-2026</b>.</p>`;
+  const enPl = (S.planilla && S.planilla.existenciasEnPlanilla) || [], una = enPl.length === 1;
+  const ex = (S.meta
+    ? `<p class="small" style="margin:0">Vigentes: informe al <b>${esc(fD(S.meta.fechaDato))}</b> · ${nf0.format(S.meta.total || 0)} artículos · ${esc(S.meta.archivo || '')}.</p>`
+    : `<p class="small" style="margin:0">Todavía no hay existencias del sistema. Con ellas se activan faltantes, sobrantes, Cierres y ajustes, y Foto 0.</p>`)
+    + `<p class="small muted" style="margin:8px 0 0">Ya no se leen de la planilla: el informe del sistema se sube en la pestaña <a href="#existencias">Existencias</a>.</p>`
+    + (enPl.length ? `<div class="notice warn" style="margin-top:10px">${una ? 'La pestaña' : 'Las pestañas'} <b>${enPl.map(esc).join(', ')}</b> ${una ? 'tiene un informe de existencias, pero la app ya no lo lee. Podés borrarla' : 'tienen informes de existencias, pero la app ya no los lee. Podés borrarlas'} de la planilla.</div>` : '');
   sec.innerHTML = `<div><h2>Planilla</h2><p class="lead">La app se conecta sola a la planilla de Google: lee los conteos de todas sus pestañas cada minuto y lo que se carga acá se copia a su pestaña App Conteos.</p></div>
   <div class="cols2">
     <div class="drop"><h3>Conteos</h3><div id="ppan"></div></div>
